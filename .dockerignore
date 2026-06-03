@@ -1,0 +1,8 @@
+.git
+tmp
+bin
+*.md
+.air.toml
+docker-compose.yml
+.dockerignore
+.env
