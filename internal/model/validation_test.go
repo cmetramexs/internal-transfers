@@ -68,7 +68,7 @@ func TestValidateNonNegativeAmount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateAmount(tt.amount, "amount")
+			err := ValidateNonNegativeAmount(tt.amount, "amount")
 			if tt.wantError == "" {
 				if err != nil {
 					t.Fatalf("expected no error, got %v", err)
