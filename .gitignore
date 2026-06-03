@@ -23,6 +23,8 @@ profile.cov
 # Go workspace file
 go.work
 go.work.sum
+tmp/
+bin/
 
 # env file
 .env
