@@ -10,7 +10,7 @@ var amountPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,5})?$`)
 
 const MaxAmount = "1000000000000" // 1 trillion
 
-func ValidateAmount(amount string, fieldName string) error {
+func validateAmount(amount string, fieldName string) error {
 	if strings.TrimSpace(amount) == "" {
 		return fmt.Errorf("%s is required", fieldName)
 	}
@@ -27,7 +27,7 @@ func ValidateAmount(amount string, fieldName string) error {
 }
 
 func ValidatePositiveAmount(amount string, fieldName string) error {
-	if err := ValidateAmount(amount, fieldName); err != nil {
+	if err := validateAmount(amount, fieldName); err != nil {
 		return err
 	}
 	if isZero(amount) {
@@ -37,7 +37,7 @@ func ValidatePositiveAmount(amount string, fieldName string) error {
 }
 
 func ValidateNonNegativeAmount(amount string, fieldName string) error {
-	return ValidateAmount(amount, fieldName)
+	return validateAmount(amount, fieldName)
 }
 
 func ValidateAccountID(id int64, fieldName string) error {
