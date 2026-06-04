@@ -30,13 +30,13 @@ func main() {
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
-		slog.Error("failed to connect to database: %v", err)
+		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
 
 	if err := pool.Ping(ctx); err != nil {
-		slog.Error("failed to ping database: %v", err)
+		slog.Error("failed to ping database", "error", err)
 		os.Exit(1)
 	}
 	slog.Info("connected to database")
@@ -71,7 +71,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("server listening on :%s", port)
+		slog.Info("server listening on :", "port", port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server error", "error", err)
 		}
