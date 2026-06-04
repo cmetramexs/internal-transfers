@@ -2,7 +2,7 @@ package handler
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/cmetramexs/internal-transfers/internal/service"
@@ -29,7 +29,7 @@ func mapServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	case *service.InsufficientFundsError:
 		writeError(w, http.StatusUnprocessableEntity, e.Message)
 	default:
-		log.Printf("ERROR [%s %s] %v", r.Method, r.URL.Path, err)
+		slog.Error("internal server error", "method", r.Method, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}
 }
