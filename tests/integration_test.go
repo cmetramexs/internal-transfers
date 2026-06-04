@@ -33,6 +33,10 @@ func testServer(t *testing.T) (*http.ServeMux, *pgxpool.Pool) {
 	}
 
 	// Clean tables before each test
+	_, err = pool.Exec(ctx, "DELETE FROM idempotency_keys")
+	if err != nil {
+		t.Fatalf("failed to clean idempotency_keys table: %v", err)
+	}
 	_, err = pool.Exec(ctx, "DELETE FROM transactions")
 	if err != nil {
 		t.Fatalf("failed to clean transactions table: %v", err)
@@ -44,8 +48,11 @@ func testServer(t *testing.T) (*http.ServeMux, *pgxpool.Pool) {
 
 	accountRepo := repository.NewAccountRepository(pool)
 	transactionRepo := repository.NewTransactionRepository()
+	idempotencyRepo := repository.NewIdempotencyRepository()
+
 	accountService := service.NewAccountService(accountRepo)
-	transactionService := service.NewTransactionService(accountRepo, accountRepo, transactionRepo)
+	transactionService := service.NewTransactionService(accountRepo, accountRepo, transactionRepo, idempotencyRepo)
+
 	accountHandler := handler.NewAccountHandler(accountService)
 	transactionHandler := handler.NewTransactionHandler(transactionService)
 
@@ -139,6 +146,7 @@ func TestIntegration_SubmitTransaction(t *testing.T) {
 	body := `{"source_account_id": 100, "destination_account_id": 200, "amount": "250.5"}`
 	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -156,40 +164,6 @@ func TestIntegration_SubmitTransaction(t *testing.T) {
 	dstResp := getAccount(t, mux, "200")
 	if dstResp.Balance != "750.5" {
 		t.Errorf("destination balance = %q, want %q", dstResp.Balance, "750.5")
-	}
-}
-
-func TestIntegration_InsufficientFunds(t *testing.T) {
-	mux, _ := testServer(t)
-	createAccount(t, mux, 300, "100")
-	createAccount(t, mux, 400, "50")
-
-	// Try to transfer more than source has
-	body := `{"source_account_id": 300, "destination_account_id": 400, "amount": "100.00001"}`
-	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422, got %d: %s", rec.Code, rec.Body.String())
-	}
-	// Verify balances unchanged
-	srcResp := getAccount(t, mux, "300")
-	if srcResp.Balance != "100" {
-		t.Errorf("source balance should be unchanged, got %q", srcResp.Balance)
-	}
-}
-
-func TestIntegration_SelfTransfer(t *testing.T) {
-	mux, _ := testServer(t)
-	createAccount(t, mux, 500, "100")
-	body := `{"source_account_id": 500, "destination_account_id": 500, "amount": "10"}`
-	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -238,6 +212,91 @@ func TestIntegration_ValidationErrors(t *testing.T) {
 				t.Errorf("expected %d, got %d: %s", tt.wantStatus, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestIntegration_InsufficientFunds(t *testing.T) {
+	mux, _ := testServer(t)
+	createAccount(t, mux, 300, "100")
+	createAccount(t, mux, 400, "50")
+
+	// Try to transfer more than source has
+	body := `{"source_account_id": 300, "destination_account_id": 400, "amount": "100.00001"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+	// Verify balances unchanged
+	srcResp := getAccount(t, mux, "300")
+	if srcResp.Balance != "100" {
+		t.Errorf("source balance should be unchanged, got %q", srcResp.Balance)
+	}
+}
+
+func TestIntegration_SelfTransfer(t *testing.T) {
+	mux, _ := testServer(t)
+	createAccount(t, mux, 500, "100")
+	body := `{"source_account_id": 500, "destination_account_id": 500, "amount": "10"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIntegration_Idempotency(t *testing.T) {
+	mux, _ := testServer(t)
+	createAccount(t, mux, 600, "1000")
+	createAccount(t, mux, 700, "500")
+
+	body := `{"source_account_id": 600, "destination_account_id": 700, "amount": "250.5"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify balances after first request
+	srcResp := getAccount(t, mux, "600")
+	dstResp := getAccount(t, mux, "700")
+	src := srcResp.Balance
+	dst := dstResp.Balance
+	if src != "749.5" {
+		t.Fatalf("unexpected source balance %q", src)
+	}
+	if dst != "750.5" {
+		t.Fatalf("unexpected dest balance %q", dst)
+	}
+
+	// Send same request again with same idempotency key
+	req = httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on idempotent retry, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify balances unchanged after retry
+	srcResp = getAccount(t, mux, "600")
+	dstResp = getAccount(t, mux, "700")
+	src = srcResp.Balance
+	dst = dstResp.Balance
+	if src != "749.5" {
+		t.Fatalf("unexpected source balance %q", src)
+	}
+	if dst != "750.5" {
+		t.Fatalf("unexpected dest balance %q", dst)
 	}
 }
 

@@ -22,3 +22,8 @@ type AccountRepo interface {
 type TransactionRepo interface {
 	Create(ctx context.Context, tx pgx.Tx, sourceID, destID int64, amount string) error
 }
+
+type IdempotencyRepo interface {
+	Exists(ctx context.Context, tx pgx.Tx, key string) (bool, error)
+	Create(ctx context.Context, tx pgx.Tx, key string) error
+}

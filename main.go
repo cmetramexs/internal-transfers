@@ -43,9 +43,10 @@ func main() {
 
 	accountRepo := repository.NewAccountRepository(pool)
 	transactionRepo := repository.NewTransactionRepository()
+	idempotencyRepo := repository.NewIdempotencyRepository()
 
 	accountService := service.NewAccountService(accountRepo)
-	transactionService := service.NewTransactionService(accountRepo, accountRepo, transactionRepo)
+	transactionService := service.NewTransactionService(accountRepo, accountRepo, transactionRepo, idempotencyRepo)
 
 	accountHandler := handler.NewAccountHandler(accountService)
 	transactionHandler := handler.NewTransactionHandler(transactionService)

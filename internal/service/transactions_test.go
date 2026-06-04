@@ -110,75 +110,35 @@ func (m *mockTransactionRepo) Create(ctx context.Context, tx pgx.Tx, sourceID, d
 	return m.err
 }
 
-func TestSubmitTransactionValidation(t *testing.T) {
-	txBegin := &mockTxBeginner{}
-	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "100"}, 2: {AccountID: 2, Balance: "50"}}}
-	trRepo := &mockTransactionRepo{}
-	svc := NewTransactionService(txBegin, accRepo, trRepo)
-
-	cases := []struct {
-		name string
-		req  model.CreateTransactionRequest
-	}{
-		{"invalid source id", model.CreateTransactionRequest{SourceAccountID: 0, DestinationAccountID: 2, Amount: "1"}},
-		{"invalid dest id", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 0, Amount: "1"}},
-		{"same accounts", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 1, Amount: "1"}},
-		{"invalid amount", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: ""}},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if err := svc.Submit(context.Background(), c.req); err == nil {
-				t.Fatalf("expected error for %s, got nil", c.name)
-			} else {
-				if _, ok := err.(*ValidationError); !ok {
-					t.Fatalf("expected ValidationError, got %T", err)
-				}
-			}
-		})
-	}
+type mockIdempotencyRepo struct {
+	exists      bool
+	err         error
+	createdKeys []string
 }
 
-func TestSubmitTransaction_AccountNotFound(t *testing.T) {
-	txBegin := &mockTxBeginner{tx: &mockTx{}}
-	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "100"}}}
-	trRepo := &mockTransactionRepo{}
-	svc := NewTransactionService(txBegin, accRepo, trRepo)
-
-	// Destination missing
-	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "10"}
-	if err := svc.Submit(context.Background(), req); err == nil {
-		t.Fatal("expected NotFoundError, got nil")
-	} else {
-		if _, ok := err.(*NotFoundError); !ok {
-			t.Fatalf("expected NotFoundError, got %T", err)
-		}
+func (m *mockIdempotencyRepo) Exists(ctx context.Context, tx pgx.Tx, key string) (bool, error) {
+	if m.err != nil {
+		return false, m.err
 	}
+	return m.exists, nil
 }
 
-func TestSubmitTransaction_InsufficientFunds(t *testing.T) {
-	txBegin := &mockTxBeginner{tx: &mockTx{}}
-	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "5"}, 2: {AccountID: 2, Balance: "0"}}}
-	trRepo := &mockTransactionRepo{}
-	svc := NewTransactionService(txBegin, accRepo, trRepo)
-
-	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "10"}
-	if err := svc.Submit(context.Background(), req); err == nil {
-		t.Fatal("expected InsufficientFundsError, got nil")
-	} else {
-		if _, ok := err.(*InsufficientFundsError); !ok {
-			t.Fatalf("expected InsufficientFundsError, got %T", err)
-		}
+func (m *mockIdempotencyRepo) Create(ctx context.Context, tx pgx.Tx, key string) error {
+	if m.err != nil {
+		return m.err
 	}
+	m.createdKeys = append(m.createdKeys, key)
+	return nil
 }
 
 func TestSubmitTransaction_HappyPath(t *testing.T) {
 	txBegin := &mockTxBeginner{tx: &mockTx{}}
 	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "1000"}, 2: {AccountID: 2, Balance: "50"}}}
 	trRepo := &mockTransactionRepo{}
-	svc := NewTransactionService(txBegin, accRepo, trRepo)
+	idempotencyRepo := &mockIdempotencyRepo{}
+	svc := NewTransactionService(txBegin, accRepo, trRepo, idempotencyRepo)
 
-	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "250.5"}
+	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "250.5", IdempotencyKey: "abc123"}
 	if err := svc.Submit(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -213,5 +173,96 @@ func TestSubmitTransaction_HappyPath(t *testing.T) {
 	// tx committed
 	if !txBegin.tx.committed {
 		t.Fatalf("expected tx to be committed")
+	}
+}
+
+func TestSubmitTransactionValidation(t *testing.T) {
+	txBegin := &mockTxBeginner{}
+	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "100"}, 2: {AccountID: 2, Balance: "50"}}}
+	trRepo := &mockTransactionRepo{}
+	idempotencyRepo := &mockIdempotencyRepo{}
+	svc := NewTransactionService(txBegin, accRepo, trRepo, idempotencyRepo)
+
+	cases := []struct {
+		name string
+		req  model.CreateTransactionRequest
+	}{
+		{"invalid source id", model.CreateTransactionRequest{SourceAccountID: 0, DestinationAccountID: 2, Amount: "1", IdempotencyKey: "key1"}},
+		{"invalid dest id", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 0, Amount: "1", IdempotencyKey: "key2"}},
+		{"same accounts", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 1, Amount: "1", IdempotencyKey: "key3"}},
+		{"invalid amount", model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "", IdempotencyKey: "key4"}},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := svc.Submit(context.Background(), c.req); err == nil {
+				t.Fatalf("expected error for %s, got nil", c.name)
+			} else {
+				if _, ok := err.(*ValidationError); !ok {
+					t.Fatalf("expected ValidationError, got %T", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSubmitTransaction_Idempotency(t *testing.T) {
+	txBegin := &mockTxBeginner{tx: &mockTx{}}
+	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "100"}, 2: {AccountID: 2, Balance: "50"}}}
+	trRepo := &mockTransactionRepo{}
+	idempotencyRepo := &mockIdempotencyRepo{exists: true}
+	svc := NewTransactionService(txBegin, accRepo, trRepo, idempotencyRepo)
+
+	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "10", IdempotencyKey: "abc123"}
+	if err := svc.Submit(context.Background(), req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// verify no updates or transaction created
+	if len(accRepo.updateCalls) != 0 {
+		t.Fatalf("expected 0 update calls, got %d", len(accRepo.updateCalls))
+	}
+	if len(trRepo.created) != 0 {
+		t.Fatalf("expected 0 created transactions, got %d", len(trRepo.created))
+	}
+	// tx rolled back
+	if !txBegin.tx.rolled {
+		t.Fatalf("expected tx to be rolled back")
+	}
+
+}
+
+func TestSubmitTransaction_AccountNotFound(t *testing.T) {
+	txBegin := &mockTxBeginner{tx: &mockTx{}}
+	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "100"}}}
+	trRepo := &mockTransactionRepo{}
+	idempotencyRepo := &mockIdempotencyRepo{}
+	svc := NewTransactionService(txBegin, accRepo, trRepo, idempotencyRepo)
+
+	// Destination missing
+	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "10"}
+	if err := svc.Submit(context.Background(), req); err == nil {
+		t.Fatal("expected NotFoundError, got nil")
+	} else {
+		if _, ok := err.(*NotFoundError); !ok {
+			t.Fatalf("expected NotFoundError, got %T", err)
+		}
+	}
+}
+
+func TestSubmitTransaction_InsufficientFunds(t *testing.T) {
+	txBegin := &mockTxBeginner{tx: &mockTx{}}
+	accRepo := &mockAccountRepoTx{accounts: map[int64]*model.Account{1: {AccountID: 1, Balance: "5"}, 2: {AccountID: 2, Balance: "0"}}}
+	trRepo := &mockTransactionRepo{}
+	idempotencyRepo := &mockIdempotencyRepo{}
+	svc := NewTransactionService(txBegin, accRepo, trRepo, idempotencyRepo)
+
+	req := model.CreateTransactionRequest{SourceAccountID: 1, DestinationAccountID: 2, Amount: "10", IdempotencyKey: "key1"}
+	if err := svc.Submit(context.Background(), req); err == nil {
+		t.Fatal("expected InsufficientFundsError, got nil")
+	} else {
+		if _, ok := err.(*InsufficientFundsError); !ok {
+			t.Fatalf("expected InsufficientFundsError, got %T", err)
+		}
 	}
 }

@@ -33,37 +33,51 @@ func TestSubmitTransactionValidation(t *testing.T) {
 		{
 			name:            "missing content type",
 			body:            `{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`,
-			headers:         nil,
+			headers:         map[string]string{"Idempotency-Key": "key1"},
 			wantStatus:      http.StatusUnsupportedMediaType,
 			wantErrorSubStr: "Content-Type",
 		},
 		{
 			name:            "invalid json body",
 			body:            `{invalid}`,
-			headers:         map[string]string{"Content-Type": "application/json"},
+			headers:         map[string]string{"Content-Type": "application/json", "Idempotency-Key": "key1"},
 			wantStatus:      http.StatusBadRequest,
 			wantErrorSubStr: "invalid JSON request body",
 		},
 		{
 			name:            "missing source_account_id",
 			body:            `{"source_account_id": 0, "destination_account_id": 2, "amount": "100.00"}`,
-			headers:         map[string]string{"Content-Type": "application/json"},
+			headers:         map[string]string{"Content-Type": "application/json", "Idempotency-Key": "key1"},
 			wantStatus:      http.StatusBadRequest,
 			wantErrorSubStr: "source_account_id is required and must be a positive integer",
 		},
 		{
 			name:            "missing destination_account_id",
 			body:            `{"source_account_id": 1, "destination_account_id": 0, "amount": "100.00"}`,
-			headers:         map[string]string{"Content-Type": "application/json"},
+			headers:         map[string]string{"Content-Type": "application/json", "Idempotency-Key": "key1"},
 			wantStatus:      http.StatusBadRequest,
 			wantErrorSubStr: "destination_account_id is required and must be a positive integer",
 		},
 		{
 			name:            "missing amount",
 			body:            `{"source_account_id": 1, "destination_account_id": 2, "amount": ""}`,
-			headers:         map[string]string{"Content-Type": "application/json"},
+			headers:         map[string]string{"Content-Type": "application/json", "Idempotency-Key": "key1"},
 			wantStatus:      http.StatusBadRequest,
 			wantErrorSubStr: "amount is required",
+		},
+		{
+			name:            "missing idempotency key",
+			body:            `{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`,
+			headers:         map[string]string{"Content-Type": "application/json"},
+			wantStatus:      http.StatusBadRequest,
+			wantErrorSubStr: "Idempotency-Key header is required",
+		},
+		{
+			name:            "idempotency key too long",
+			body:            `{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`,
+			headers:         map[string]string{"Content-Type": "application/json", "Idempotency-Key": strings.Repeat("a", 65)},
+			wantStatus:      http.StatusBadRequest,
+			wantErrorSubStr: "Idempotency-Key header must not exceed 64 characters",
 		},
 	}
 
@@ -109,6 +123,7 @@ func TestContentTypeVariations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(`{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`))
 			req.Header.Set("Content-Type", tt.contentType)
+			req.Header.Set("Idempotency-Key", "key1")
 			rec := httptest.NewRecorder()
 
 			h.SubmitTransaction(rec, req)
@@ -126,6 +141,7 @@ func TestSubmitTransaction_HappyPath(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(`{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
 	rec := httptest.NewRecorder()
 
 	h.SubmitTransaction(rec, req)
@@ -141,6 +157,7 @@ func TestSubmitTransaction_InsufficientFunds(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(`{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
 	rec := httptest.NewRecorder()
 
 	h.SubmitTransaction(rec, req)
@@ -164,6 +181,7 @@ func TestSubmitTransaction_AccountNotFound(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/transactions", strings.NewReader(`{"source_account_id": 1, "destination_account_id": 2, "amount": "100.00"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key1")
 	rec := httptest.NewRecorder()
 
 	h.SubmitTransaction(rec, req)

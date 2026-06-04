@@ -20,6 +20,16 @@ func (h *TransactionHandler) SubmitTransaction(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key header is required")
+		return
+	}
+	if len(idempotencyKey) > 64 {
+		writeError(w, http.StatusBadRequest, "Idempotency-Key header must not exceed 64 characters")
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
 	var req model.CreateTransactionRequest
@@ -27,6 +37,9 @@ func (h *TransactionHandler) SubmitTransaction(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid JSON request body")
 		return
 	}
+
+	req.IdempotencyKey = idempotencyKey
+
 	if req.SourceAccountID == 0 {
 		writeError(w, http.StatusBadRequest, "source_account_id is required and must be a positive integer")
 		return

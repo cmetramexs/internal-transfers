@@ -15,13 +15,15 @@ type TransactionService struct {
 	txBeginner      repository.TxBeginner
 	accountRepo     repository.AccountRepo
 	transactionRepo repository.TransactionRepo
+	idempotencyRepo repository.IdempotencyRepo
 }
 
-func NewTransactionService(txBeginner repository.TxBeginner, accountRepo repository.AccountRepo, transactionRepo repository.TransactionRepo) *TransactionService {
+func NewTransactionService(txBeginner repository.TxBeginner, accountRepo repository.AccountRepo, transactionRepo repository.TransactionRepo, idempotencyRepo repository.IdempotencyRepo) *TransactionService {
 	return &TransactionService{
 		txBeginner:      txBeginner,
 		accountRepo:     accountRepo,
 		transactionRepo: transactionRepo,
+		idempotencyRepo: idempotencyRepo,
 	}
 }
 
@@ -45,6 +47,14 @@ func (s *TransactionService) Submit(ctx context.Context, req model.CreateTransac
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	exists, err := s.idempotencyRepo.Exists(ctx, tx, req.IdempotencyKey)
+	if err != nil {
+		return fmt.Errorf("failed to check idempotency key: %w", err)
+	}
+	if exists {
+		return nil // silent success if key already exists
+	}
 
 	firstID, secondID := req.SourceAccountID, req.DestinationAccountID
 	if firstID > secondID {
@@ -103,6 +113,10 @@ func (s *TransactionService) Submit(ctx context.Context, req model.CreateTransac
 	}
 
 	if err := s.transactionRepo.Create(ctx, tx, req.SourceAccountID, req.DestinationAccountID, req.Amount); err != nil {
+		return err
+	}
+
+	if err := s.idempotencyRepo.Create(ctx, tx, req.IdempotencyKey); err != nil {
 		return err
 	}
 

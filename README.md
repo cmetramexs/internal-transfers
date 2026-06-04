@@ -156,6 +156,7 @@ curl -X POST http://localhost:8080/accounts \
 # Transfer 1000.25 from 123 to 456
 curl -X POST http://localhost:8080/transactions \
     -H "Content-Type: application/json" \
+    -H "Idempotency-Key: idem-key-1" \
     -d '{"source_account_id": 123, "destination_account_id": 456, "amount": "1000.25"}'
 ```
 
