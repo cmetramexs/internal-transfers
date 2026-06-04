@@ -41,7 +41,7 @@ func (h *TransactionHandler) SubmitTransaction(w http.ResponseWriter, r *http.Re
 	}
 
 	if err := h.transactionService.Submit(r.Context(), req); err != nil {
-		mapServiceError(w, err)
+		mapServiceError(w, r, err)
 		return
 	}
 

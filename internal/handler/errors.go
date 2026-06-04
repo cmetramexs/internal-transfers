@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/cmetramexs/internal-transfers/internal/service"
@@ -17,7 +18,7 @@ func writeError(w http.ResponseWriter, statusCode int, message string) {
 	json.NewEncoder(w).Encode(errorResponse{Error: message}) //nolint:errcheck
 }
 
-func mapServiceError(w http.ResponseWriter, err error) {
+func mapServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch e := err.(type) {
 	case *service.ValidationError:
 		writeError(w, http.StatusBadRequest, e.Message)
@@ -28,6 +29,7 @@ func mapServiceError(w http.ResponseWriter, err error) {
 	case *service.InsufficientFundsError:
 		writeError(w, http.StatusUnprocessableEntity, e.Message)
 	default:
+		log.Printf("ERROR [%s %s] %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}
 }

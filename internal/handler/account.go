@@ -39,7 +39,7 @@ func (h *AccountHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.accountService.Create(r.Context(), req); err != nil {
-		mapServiceError(w, err)
+		mapServiceError(w, r, err)
 		return
 	}
 
@@ -65,7 +65,7 @@ func (h *AccountHandler) GetAccount(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.accountService.GetByID(r.Context(), accountID)
 	if err != nil {
-		mapServiceError(w, err)
+		mapServiceError(w, r, err)
 		return
 	}
 

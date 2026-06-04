@@ -52,7 +52,8 @@ func TestMapServiceError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			mapServiceError(rec, tt.err)
+			req := httptest.NewRequest(http.MethodPost, "/test", nil)
+			mapServiceError(rec, req, tt.err)
 
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("expected status %d, got %d", tt.wantStatus, rec.Code)
